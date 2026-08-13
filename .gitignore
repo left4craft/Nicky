@@ -1,7 +1,13 @@
-*.iml
-META-INF/
+.gradle/
+build/
+bin/
 out/
 output/
-target/
+*.class
+*.iml
 .idea/
+.vscode/
+.settings/
+.classpath
+.project
 .DS_Store

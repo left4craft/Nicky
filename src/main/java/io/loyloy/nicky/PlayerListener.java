@@ -1,57 +1,74 @@
 package io.loyloy.nicky;
 
-import org.bukkit.Bukkit;
+import io.loyloy.nicky.text.AmpersandColors;
+import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 
-public class PlayerListener implements Listener
-{
-    @EventHandler
-    public void onJoin( PlayerJoinEvent event )
-    {
-        final Player player = event.getPlayer();
-        final Nick nick = new Nick( player );
+/**
+ * Loads a player's nickname on join and drops it on quit.
+ *
+ * <p>The old listener called {@code new Nick(player).load()} inline, so every
+ * join blocked the main thread on a database round trip -- survivable against a
+ * database on the LAN, considerably less so against PlanetScale. The lookup now
+ * happens on the async scheduler and the display name is applied once it lands.
+ */
+public final class PlayerListener implements Listener {
 
-        if( Nicky.useJoinLeave() )
-        {
-            event.setJoinMessage( null );
-            String message = Nicky.getMessages().PLAYER_JOIN.replace( "{nickname}", getNicknameOrName( nick ) );
-            Bukkit.broadcastMessage( message );
-        }
+    private final Nicky plugin;
 
-        nick.load();
-
-        Nicky.plugin.getServer().getScheduler().runTaskAsynchronously( Nicky.plugin, () -> {
-            Nicky.getNickDatabase().updatePlayerName( player.getUniqueId().toString(), player.getName() );
-        } );
+    PlayerListener(Nicky plugin) {
+        this.plugin = plugin;
     }
 
-    @EventHandler
-    public void onExit( PlayerQuitEvent event )
-    {
-        final Player player = event.getPlayer();
-        final Nick nick = new Nick( player );
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onJoin(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
+        NicknameManager nicknames = plugin.nicknames();
 
-        if( Nicky.useJoinLeave() )
-        {
-            event.setQuitMessage( null );
-            String message = Nicky.getMessages().PLAYER_LEAVE.replace( "{nickname}", getNicknameOrName( nick ) );
-            Bukkit.broadcastMessage( message );
+        if (plugin.settings().joinLeave()) {
+            event.joinMessage(null);
         }
 
-        nick.unLoad();
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            nicknames.load(player);
+            nicknames.refreshUsername(player);
+
+            plugin.getServer().getScheduler().runTask(plugin, () -> {
+                if (!player.isOnline()) {
+                    return;
+                }
+                nicknames.applyDisplay(player);
+
+                if (plugin.settings().joinLeave()) {
+                    plugin.getServer().broadcast(joinLeaveMessage(
+                            plugin.messages().PLAYER_JOIN, player));
+                }
+            });
+        });
     }
 
-    private String getNicknameOrName( Nick nick )
-    {
-        String name = nick.get();
-        if( name == null )
-        {
-            name = nick.getOfflinePlayer().getName();
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onQuit(PlayerQuitEvent event) {
+        Player player = event.getPlayer();
+        NicknameManager nicknames = plugin.nicknames();
+
+        if (plugin.settings().joinLeave()) {
+            event.quitMessage(null);
+            plugin.getServer().broadcast(joinLeaveMessage(plugin.messages().PLAYER_LEAVE, player));
         }
-        return name;
+
+        nicknames.unload(player);
+    }
+
+    private Component joinLeaveMessage(String template, Player player) {
+        String nickname = plugin.nicknames().rawNickname(player.getUniqueId())
+                .map(plugin.nicknames()::formatForServer)
+                .orElseGet(player::getName);
+        return AmpersandColors.format(template.replace("{nickname}", nickname));
     }
 }

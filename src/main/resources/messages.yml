@@ -32,6 +32,7 @@ help_command_delnick: '&a/delnick <nick> &7- Deletes your nickname.'
 help_command_realname: '&a/realname <search> &7- Lookup who owns a nick.'
 help_command_help: '&a/nicky help &7- Loads this page.'
 help_command_reload: '&a/nicky reload &7- Reloads nicky config.'
+config_reloaded: '&aConfiguration reloaded!'
 
 # Error messages:
 error_change_other_permission: "&cSorry, you don't have permission to set other players nicks."

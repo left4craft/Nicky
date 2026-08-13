@@ -1,368 +1,204 @@
 package io.loyloy.nicky;
 
-import io.loyloy.nicky.commands.DelNickCommand;
-import io.loyloy.nicky.commands.NickCommand;
-import io.loyloy.nicky.commands.NickyCommand;
-import io.loyloy.nicky.commands.RealNameCommand;
-import io.loyloy.nicky.databases.MySQL;
-import io.loyloy.nicky.databases.SQL;
-import io.loyloy.nicky.databases.SQLite;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.sql.SQLException;
+import java.util.List;
+import java.util.Objects;
+import java.util.logging.Level;
+
+import io.loyloy.nicky.api.NicknameService;
+import io.loyloy.nicky.command.DelNickCommand;
+import io.loyloy.nicky.command.NickCommand;
+import io.loyloy.nicky.command.NickyCommand;
+import io.loyloy.nicky.command.RealNameCommand;
 import io.loyloy.nicky.papi.NickyExpansion;
-import net.milkbowl.vault.permission.Permission;
-import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
+import io.loyloy.nicky.storage.NicknameStore;
+import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
-import org.bukkit.plugin.PluginManager;
-import org.bukkit.plugin.RegisteredServiceProvider;
+import org.bukkit.plugin.ServicePriority;
 import org.bukkit.plugin.java.JavaPlugin;
 
-import java.io.*;
-import java.util.*;
+/**
+ * Nickname plugin for the Left4Craft network.
+ *
+ * <p>This is the Paper 26.2 rewrite of Melonking's Nicky 0.9. The plugin class
+ * used to be a bag of mutable statics -- database handle, every config value,
+ * the online nickname map -- that {@code reloadNickyConfig()} rewrote in place.
+ * State now lives in {@link NicknameManager} and {@link NickySettings}, and a
+ * reload swaps whole objects rather than editing them under running threads.
+ *
+ * <p>Nicky no longer depends on Vault. Permission checks go through
+ * {@link org.bukkit.permissions.Permissible#hasPermission}, which LuckPerms
+ * answers directly.
+ */
+public final class Nicky extends JavaPlugin {
 
-public class Nicky extends JavaPlugin
-{
-    private static NickyMessages MESSAGES;
-    
-    static JavaPlugin plugin;
-
-    private final Set<SQL> databases;
-    private static SQL DATABASE;
-
-    private static boolean TABS;
-    private static boolean UNIQUE;
-    private static String NICK_PREFIX;
-    private static int LENGTH;
-    private static int MIN_LENGTH;
-    private static String CHARACTERS;
-    private static List<String> BLACKLIST;
-
-    private static boolean USE_JOIN_LEAVE;
-    private static boolean USE_COLOR_LIMIT;
-    private static boolean USE_DISPLAY_NAME;
-
-    private static Permission VAULT_PERMS = null;
-    private static final HashMap<UUID, String> nicknames = new HashMap<>();
-
-    public Nicky()
-    {
-        databases = new HashSet<>();
-    }
+    private NickySettings settings;
+    private NickyMessages messages;
+    private NicknameStore store;
+    private NicknameManager nicknames;
 
     @Override
-    public void onEnable()
-    {
-        plugin = this;
+    public void onEnable() {
+        saveDefaultConfig();
+        saveResource("messages.yml", false);
 
-        databases.add( new MySQL( this ) );
-        databases.add( new SQLite( this ) );
-
-        setupConfig();
-
-        PluginManager pm = getServer().getPluginManager();
-        pm.registerEvents( new PlayerListener(), this );
-
-        BLACKLIST = new ArrayList<>();
-        reloadNickyConfig();
-
-        getCommand( "nick" ).setExecutor( new NickCommand( this ) );
-        getCommand( "delnick" ).setExecutor( new DelNickCommand( this ) );
-        getCommand( "realname" ).setExecutor( new RealNameCommand( this ) );
-        getCommand( "nicky" ).setExecutor( new NickyCommand( this ) );
-
-        if( !setupPermissions() )
-        {
-            log( "Error connecting to Vault, make sure its installed!" );
-            pm.disablePlugin( this );
+        try {
+            start();
+        } catch (Exception e) {
+            getLogger().log(Level.SEVERE, "Nicky could not start", e);
+            getServer().getPluginManager().disablePlugin(this);
             return;
         }
-        if( !setupDatabase() )
-        {
-            log( "Error with database, are your details correct?" );
-            pm.disablePlugin( this );
-            return;
-        }
-        if( Bukkit.getPluginManager().getPlugin("PlaceholderAPI") != null) {
+
+        getServer().getPluginManager().registerEvents(new PlayerListener(this), this);
+        registerCommands();
+
+        if (getServer().getPluginManager().getPlugin("PlaceholderAPI") != null) {
             new NickyExpansion(this).register();
         }
-        
-        reloadNicknames();
+
+        getServer().getServicesManager()
+                .register(NicknameService.class, nicknames, this, ServicePriority.Normal);
+
+        // Anyone already online -- a /reload, or the plugin being enabled late.
+        loadOnlinePlayers();
     }
 
     @Override
-    public void onDisable()
-    {
-        DATABASE.disconnect();
-    }
-
-    private void copyFile(File destination, String source) throws IOException
-    {
-        if ( !destination.exists() )
-        {
-            BufferedInputStream reader = new BufferedInputStream( Objects.requireNonNull( this.getResource( source ) ) );
-            BufferedOutputStream writer = new BufferedOutputStream( new FileOutputStream( destination ) );
-            
-            byte[] buffer = new byte[4096];
-            int read;
-            while ( ( read = reader.read( buffer, 0, buffer.length ) ) != -1 ) {
-                writer.write( buffer, 0, read );
-            }
-            
-            reader.close();
-            writer.close();
+    public void onDisable() {
+        getServer().getServicesManager().unregisterAll(this);
+        if (store != null) {
+            store.close();
         }
     }
-    
-    private void copyFiles() throws IOException
-    {
-        copyFile(  new File( this.getDataFolder(), "messages.yml" ), "messages.yml" );
-    }
-    
-    public void reloadNickyConfig()
-    {
-        super.reloadConfig();
+
+    /**
+     * Re-reads config and messages and rebuilds the connection pool.
+     *
+     * @throws SQLException if the new settings cannot reach the database
+     * @throws IOException  if messages.yml cannot be read
+     */
+    public void reloadNicky() throws SQLException, IOException {
+        reloadConfig();
+        NicknameStore previous = store;
         try {
-            copyFiles();
-        } catch (IOException ex) {
-            throw new RuntimeException( "Failed to copy config files", ex );
-        }
-        
-        FileConfiguration config = getConfig();
-
-        try
-        {
-            // Database info not set in this class.
-
-            TABS = config.getBoolean( "tab" );
-            UNIQUE = config.getBoolean( "unique" );
-            NICK_PREFIX = config.get( "prefix" ).toString();
-            LENGTH = Integer.parseInt( config.get( "length" ).toString() );
-            MIN_LENGTH = Integer.parseInt( config.get( "min_length" ).toString() );
-            CHARACTERS = config.get( "characters" ).toString();
-
-            BLACKLIST.clear();
-            BLACKLIST = config.getStringList( "blacklist" );
-
-            USE_COLOR_LIMIT = config.getBoolean( "enable_color_limit" );
-            USE_JOIN_LEAVE = config.getBoolean( "enable_join_leave" );
-            USE_DISPLAY_NAME = config.getBoolean( "set_display_name" );
-
-            // Load messages.
-            FileConfiguration messagesDefault = new YamlConfiguration();
-            FileConfiguration messagesFile = new YamlConfiguration();
-            messagesDefault.load( Objects.requireNonNull( this.getTextResource( "messages.yml" ) ) );
-            messagesFile.load( new File( this.getDataFolder(), "messages.yml" ) );
-            messagesFile.setDefaults( messagesDefault );
-            MESSAGES = new NickyMessages( messagesFile, config );
-        }
-        catch( Exception e )
-        {
-            log( "Warning - You have an error in your config." );
-            e.printStackTrace();
-        }
-
-        if (DATABASE != null)
-        {
-            reloadNicknames();
-        }
-    }
-    
-    private void reloadNicknames()
-    {
-        for( Player player : Bukkit.getServer().getOnlinePlayers() )
-        {
-            Nick nick = new Nick( player );
-            nick.load();
-        }
-    }
-
-    private void setupConfig()
-    {
-        saveDefaultConfig();
-
-        FileConfiguration config = getConfig();
-
-        // Update header.
-        config.options().copyHeader();
-
-        // Database config
-        if( ! config.isSet( "type" ) )
-        {
-            config.set( "type", "sqlite" );
-        }
-        if( ! config.isSet( "host" ) )
-        {
-            config.set( "host", "localhost" );
-        }
-        if( ! config.isSet( "port" ) )
-        {
-            config.set( "port", "3306" );
-        }
-        if( ! config.isSet( "user" ) )
-        {
-            config.set( "user", "root" );
-        }
-        if( ! config.isSet( "password" ) )
-        {
-            config.set( "password", "password" );
-        }
-        if( ! config.isSet( "database" ) )
-        {
-            config.set( "database", "nicky" );
-        }
-        if( ! config.isSet( "useSSL" ) )
-        {
-            config.set( "useSSL", "false" );
-        }
-        if( ! config.isSet( "table_name" ) )
-        {
-            config.set( "table_name", "nicky" );
-        }
-
-        // Settings
-        if( ! config.isSet( "tab" ) )
-        {
-            config.set( "tab", true );
-        }
-        if( ! config.isSet( "unique" ) )
-        {
-            config.set( "unique", true );
-        }
-        if( ! config.isSet( "prefix" ) )
-        {
-            config.set( "prefix", "&e~" );
-        }
-        if( ! config.isSet( "length" ) )
-        {
-            config.set( "length", 20 );
-        }
-        if( ! config.isSet( "min_length" ) )
-        {
-            config.set( "min_length", 3 );
-        }
-        if( ! config.isSet( "characters" ) )
-        {
-            config.set( "characters", "[^a-zA-Z0-9_&!#]" );
-        }
-        if( ! config.isSet( "blacklist" ) )
-        {
-            List<String> listOfStrings = Arrays.asList( "Melonking", "Admin" );
-            config.set( "blacklist", listOfStrings );
-        }
-        if( ! config.isSet( "enable_color_limit" ) )
-        {
-            config.set( "enable_color_limit", false );
-        }
-        
-        // Join Leave
-        if( ! config.isSet( "enable_join_leave" ) )
-        {
-            config.set( "enable_join_leave", true );
-        }
-
-        // Display name.
-        if( ! config.isSet( "set_display_name" ) )
-        {
-            config.set( "set_display_name", true );
-        }
-        
-        saveConfig();
-    }
-
-    private boolean setupDatabase()
-    {
-        String type = getConfig().getString("type");
-
-        DATABASE = null;
-
-        for ( SQL database : databases )
-        {
-            if ( type.equalsIgnoreCase( database.getConfigName() ) )
-            {
-                DATABASE = database;
-
-                log( "Database set to " + database.getConfigName() + "." );
-
-                break;
+            start();
+        } finally {
+            if (previous != null && previous != store) {
+                previous.close();
             }
         }
-
-        if ( DATABASE == null)
-        {
-            log( "Database type does not exist!" );
-        }
-
-        return DATABASE.checkConnection();
+        loadOnlinePlayers();
     }
 
-    public static boolean removeNickname(UUID uuid) {
-        if (!nicknames.containsKey(uuid)) {
-            return false;
-        }
-        nicknames.remove(uuid);
-        return true;
+    private void start() throws SQLException, IOException {
+        settings = NickySettings.from(getConfig());
+        messages = loadMessages();
+        store = openStore(settings);
+        store.createTable();
+        nicknames = new NicknameManager(this, store, settings);
+
+        getLogger().info("Storage: " + settings.storage()
+                + (settings.storage() == NickySettings.Storage.POSTGRESQL
+                        ? " (" + settings.host() + ":" + settings.port() + "/" + settings.database() + ")"
+                        : ""));
     }
 
-    public static void setNickname(UUID uuid, String nickname) {
-        nicknames.put(uuid, nickname);
-        
-        if ( useDisplayName() )
-        {
-            Player player = plugin.getServer().getPlayer(uuid);
-            if ( player != null )
-            {
-                player.setDisplayName(nickname);
+    private NicknameStore openStore(NickySettings config) {
+        return switch (config.storage()) {
+            case POSTGRESQL -> NicknameStore.postgres(getLogger(), config.host(), config.port(),
+                    config.database(), config.user(), config.password(), config.sslMode(),
+                    config.poolSize(), config.table());
+            case SQLITE -> NicknameStore.sqlite(getLogger(), new File(getDataFolder(), "nicknames.db"));
+        };
+    }
+
+    private NickyMessages loadMessages() throws IOException {
+        YamlConfiguration defaults = new YamlConfiguration();
+        YamlConfiguration file = new YamlConfiguration();
+
+        try (Reader bundled = new InputStreamReader(
+                Objects.requireNonNull(getResource("messages.yml"), "bundled messages.yml missing"),
+                java.nio.charset.StandardCharsets.UTF_8)) {
+            defaults.load(bundled);
+        } catch (Exception e) {
+            throw new IOException("could not read the bundled messages.yml", e);
+        }
+
+        try {
+            file.load(new File(getDataFolder(), "messages.yml"));
+        } catch (Exception e) {
+            getLogger().log(Level.WARNING,
+                    "messages.yml could not be read; falling back to the bundled defaults", e);
+        }
+        file.setDefaults(defaults);
+
+        return new NickyMessages(file, getConfig());
+    }
+
+    private void registerCommands() {
+        DelNickCommand delNick = new DelNickCommand(this);
+
+        getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
+            var commands = event.registrar();
+            commands.register("nick", "Set a nickname", List.of(), new NickCommand(this, delNick));
+            commands.register("delnick", "Unset a nickname", List.of(), delNick);
+            commands.register("realname", "See the owner of a nickname", List.of("rn"),
+                    new RealNameCommand(this));
+            commands.register("nicky", "Nicky help and reload", List.of(), new NickyCommand(this));
+        });
+    }
+
+    private void loadOnlinePlayers() {
+        List<Player> players = List.copyOf(getServer().getOnlinePlayers());
+        if (players.isEmpty()) {
+            return;
+        }
+
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            for (Player player : players) {
+                nicknames.load(player);
             }
-        }
+            getServer().getScheduler().runTask(this, () -> {
+                for (Player player : players) {
+                    if (player.isOnline()) {
+                        nicknames.applyDisplay(player);
+                    }
+                }
+            });
+        });
     }
 
-    public static String getNickname(UUID uuid) {
-        if (nicknames.containsKey(uuid)) {
-            return nicknames.get(uuid);
-        } else {
-            return plugin.getServer().getPlayer(uuid).getDisplayName();
-        }
+    /**
+     * The live nickname manager, also registered as {@link NicknameService}.
+     *
+     * @return the manager
+     */
+    public NicknameManager nicknames() {
+        return nicknames;
     }
 
-    private boolean setupPermissions()
-    {
-        RegisteredServiceProvider<Permission> permissionProvider = getServer().getServicesManager().getRegistration(Permission.class);
-        if (permissionProvider != null)
-        {
-            VAULT_PERMS = permissionProvider.getProvider();
-        }
-        return (VAULT_PERMS != null);
+    /**
+     * The current settings snapshot.
+     *
+     * @return the settings
+     */
+    public NickySettings settings() {
+        return settings;
     }
 
-    public static Permission getVaultPerms() { return VAULT_PERMS; }
-
-    public static SQL getNickDatabase() { return DATABASE; }
-
-    public static boolean isTabsUsed() { return TABS; }
-
-    public static boolean isUnique() { return UNIQUE; }
-
-    public static String getNickPrefix() { return NICK_PREFIX; }
-
-    public static List<String> getBlacklist() { return BLACKLIST; }
-
-    public static int getMaxLength() { return LENGTH; }
-
-    public static int getMinLength() { return MIN_LENGTH; }
-
-    public static String getCharacters() { return CHARACTERS; }
-
-    public static boolean useJoinLeave() { return USE_JOIN_LEAVE; }
-
-    public static boolean useColorLimit() { return USE_COLOR_LIMIT; }
-    
-    public static boolean useDisplayName() { return USE_DISPLAY_NAME; }
-
-    public static NickyMessages getMessages() { return MESSAGES; }
-    
-    public void log( String message )
-    {
-        getLogger().info( message );
+    /**
+     * The loaded messages.
+     *
+     * @return the messages
+     */
+    public NickyMessages messages() {
+        return messages;
     }
 }

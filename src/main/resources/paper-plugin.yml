@@ -1,0 +1,87 @@
+name: Nicky
+version: '${version}'
+main: io.loyloy.nicky.Nicky
+api-version: '1.21'
+description: Simple SQL nickname plugin.
+authors:
+  - Melonking
+  - Captain_Sisko
+
+# Commands are registered through Brigadier in Nicky#registerCommands, so there
+# is no commands: block here -- paper-plugin.yml does not accept one.
+
+dependencies:
+  server:
+    LuckPerms:
+      load: BEFORE
+      required: false
+      join-classpath: false
+    PlaceholderAPI:
+      load: BEFORE
+      required: false
+      join-classpath: true
+
+permissions:
+  nicky.help:
+    default: true
+  nicky.set:
+    default: op
+  nicky.set.other:
+    default: op
+  nicky.del:
+    default: op
+  nicky.del.other:
+    default: op
+  nicky.noblacklist:
+    default: op
+  nicky.realname:
+    default: op
+  nicky.reload:
+    default: op
+  nicky.limit.color.1:
+    default: op
+  nicky.limit.color.2:
+    default: op
+  nicky.limit.color.3:
+    default: op
+  nicky.limit.color.4:
+    default: op
+  nicky.limit.color.5:
+    default: op
+  nicky.color.hex:
+    default: op
+    description: Use &#RRGGBB and &!rainbow in a nickname.
+  nicky.color:
+    default: op
+    children:
+      nicky.color.normal: true
+      nicky.color.extra: true
+      nicky.color.hex: true
+  nicky.color.normal:
+    default: op
+    children:
+      nicky.color.0: true
+      nicky.color.1: true
+      nicky.color.2: true
+      nicky.color.3: true
+      nicky.color.4: true
+      nicky.color.5: true
+      nicky.color.6: true
+      nicky.color.7: true
+      nicky.color.8: true
+      nicky.color.9: true
+      nicky.color.a: true
+      nicky.color.b: true
+      nicky.color.c: true
+      nicky.color.d: true
+      nicky.color.e: true
+      nicky.color.f: true
+  nicky.color.extra:
+    default: op
+    children:
+      nicky.color.k: true
+      nicky.color.l: true
+      nicky.color.m: true
+      nicky.color.n: true
+      nicky.color.o: true
+      nicky.color.r: true

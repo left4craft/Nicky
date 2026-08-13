@@ -1,14 +1,58 @@
-# Nicky Config - melonking.net
-# -
-# type - Storage type "sqlite" or "mysql"
-# host/port/user/password/database/useSSL/table_name - MySQL settings, not needed for SQLite
-# tab - Should names in the tablist be updated?
-# unique - Should all nicknames be unique?
-# prefix - Add a prefix before nicknames? (Set to '' to disable)
-# length - The max and min number of characters in a nickname, including color codes.
-# characters - RegEx for characters allowed in a nickname, set to '' for any, or leave default for only letters and numbers.
-# blacklist - Words that cannot appear in any nickname.
-# set_display_name - Changes the player's display name. (Must be enabled unless using Nicky for PlaceholderAPI only)
-# enable_color_limit - Enable perms-based maximum color limits.
-# enable_join_leave - Should nicky take over join leave messages?
-# -
+# Nicky -- nickname storage for Left4Craft.
+
+# Storage backend: 'postgresql' for the shared PlanetScale database, or
+# 'sqlite' for a standalone server with no database. 'mysql' is gone -- the
+# network no longer runs one.
+type: postgresql
+
+# PostgreSQL connection. Ignored when type is sqlite.
+host: localhost
+port: 5432
+database: postgres
+user: postgres
+password: ''
+
+# TLS verification mode passed to the driver. 'verify-full' checks the
+# certificate against the JVM trust store, which is what LuckPerms and LiteBans
+# use against PlanetScale. Nicky selects the SSL factory itself, so unlike those
+# two there is no sslfactory setting to get wrong here.
+ssl_mode: verify-full
+
+# Pooled connections. Nicky reads on join and writes on /nick, so it needs very
+# few -- every server on the network shares one PlanetScale connection budget.
+pool_size: 2
+
+# Table holding the nicknames.
+table_name: nicky
+
+# Rewrite the player list entry with the nickname. Leave this off when TAB is
+# installed: TAB owns the player list and the two will fight over it.
+tab: false
+
+# Refuse a nickname that another player already holds.
+unique: true
+
+# Markup placed in front of every nickname. '' disables it.
+prefix: ''
+
+# Longest and shortest nickname, counted with the colour codes stripped.
+length: 20
+min_length: 3
+
+# Characters that are NOT allowed. Set to '' to allow anything.
+characters: '[^a-zA-Z0-9_&!#]'
+
+# Substrings no nickname may contain. Bypassed by nicky.noblacklist.
+blacklist: []
+
+# Cap how many distinct colour codes a nickname may use, via
+# nicky.limit.color.<n>.
+enable_color_limit: false
+
+# Replace the join and quit messages with Nicky's own. Left4Chat announces joins
+# and quits network-wide, so this stays off on Left4Craft.
+enable_join_leave: false
+
+# Set the player's display name to their nickname. Required unless Nicky is
+# being used purely as a PlaceholderAPI source.
+set_display_name: true
