@@ -27,14 +27,15 @@ import net.kyori.adventure.text.Component;
 public interface NicknameService {
 
     /**
-     * Returns a player's nickname as stored, ampersand codes included.
+     * Returns a player's nickname to show, ampersand codes included. Codes that
+     * their rank no longer allows are left out. {@link #loadNickname} has them.
      *
      * <p>Answers from cache. A player who has never been looked up on this
      * server reads as empty rather than triggering a query, so this is safe on
      * the main thread.
      *
      * @param uuid the player
-     * @return the raw nickname, or empty if they have none cached
+     * @return the nickname's markup, or empty if they have none cached
      */
     Optional<String> rawNickname(UUID uuid);
 
@@ -57,7 +58,7 @@ public interface NicknameService {
     Optional<String> plainNickname(UUID uuid);
 
     /**
-     * Loads a player's nickname from storage, bypassing the cache.
+     * Loads a player's nickname exactly as stored, bypassing the cache.
      *
      * <p>Blocks on the database. Never call this from the main thread.
      *

@@ -185,11 +185,7 @@ public final class NickCommand extends AsyncCommand {
             if (!AmpersandColors.isCode(code)) {
                 return messages.ERROR_NICKNAME_COLOR_INVALID.replace("{code}", String.valueOf(code));
             }
-            // Hex and rainbow both sit behind one permission, as before.
-            String permission = (code == '!' || code == '#')
-                    ? "nicky.color.hex"
-                    : "nicky.color." + Character.toLowerCase(code);
-            if (!sender.hasPermission(permission)) {
+            if (!sender.hasPermission(NicknameManager.permission(code))) {
                 return messages.ERROR_NICKNAME_COLOR_NO_PERMISSION.replace("{code}", String.valueOf(code));
             }
         }

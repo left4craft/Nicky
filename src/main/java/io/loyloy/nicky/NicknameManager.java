@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 import io.loyloy.nicky.api.NicknameService;
@@ -36,7 +37,7 @@ public final class NicknameManager implements NicknameService {
     private final NicknameStore store;
     private final NickySettings settings;
 
-    /** Raw markup by player, for everyone currently online. */
+    /** The markup each online player may show. */
     private final Map<UUID, String> online = new ConcurrentHashMap<>();
 
     NicknameManager(Nicky plugin, NicknameStore store, NickySettings settings) {
@@ -91,8 +92,13 @@ public final class NicknameManager implements NicknameService {
             return Optional.empty();
         }
 
-        online.put(player.getUniqueId(), raw);
-        return Optional.of(raw);
+        if (onlinePlayer == null) {
+            return Optional.of(raw); // left while it loaded
+        }
+
+        String shown = shown(raw, onlinePlayer::hasPermission);
+        online.put(player.getUniqueId(), shown);
+        return Optional.of(shown);
     }
 
     /**
@@ -256,7 +262,38 @@ public final class NicknameManager implements NicknameService {
     }
 
     /**
-     * Collects the distinct formatting codes used in a nickname.
+     * What a player may show of their stored nickname. A rank can end, and the
+     * colours it allowed end with it. The nickname stays stored as it was, so
+     * they come back with the rank.
+     *
+     * @param raw           the stored markup
+     * @param hasPermission the player's permissions
+     * @return the same markup, or only its text if it uses a code they may not
+     */
+    static String shown(String raw, Predicate<String> hasPermission) {
+        boolean allowed = codesUsed(raw).stream()
+                .filter(code -> code != '&') // not a colour
+                .allMatch(code -> hasPermission.test(permission(code)));
+        // Doubled, or an ampersand in the text could start a colour again.
+        return allowed ? raw : AmpersandColors.strip(raw).replace("&", "&&");
+    }
+
+    /**
+     * The permission a formatting code needs.
+     *
+     * @param code the character after an ampersand
+     * @return the permission
+     */
+    public static String permission(char code) {
+        // Hex and rainbow both sit behind one permission.
+        return code == '!' || code == '#'
+                ? "nicky.color.hex"
+                : "nicky.color." + Character.toLowerCase(code);
+    }
+
+    /**
+     * Collects the distinct formatting codes used in a nickname. An escaped
+     * ampersand counts as one, and what follows it as text.
      *
      * @param nickname the raw markup
      * @return the characters that followed an ampersand
@@ -268,7 +305,7 @@ public final class NicknameManager implements NicknameService {
             if (index == nickname.length() - 1) {
                 break;
             }
-            codes.add(nickname.charAt(index + 1));
+            codes.add(nickname.charAt(++index));
         }
         return codes;
     }

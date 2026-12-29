@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "io.loyloy.nicky"
-version = "2.0.0"
+version = "2.1.0"
 description = "Simple SQL nickname plugin for Paper"
 
 java {
@@ -27,6 +27,14 @@ dependencies {
     // regardless of what else is installed.
     implementation(libs.hikaricp)
     implementation(libs.postgresql)
+
+    testImplementation(libs.paper.api)
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.launcher)
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 tasks.withType<JavaCompile>().configureEach {
