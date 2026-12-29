@@ -18,6 +18,13 @@ class NicknameManagerTest {
     }
 
     @Test
+    void escapedAmpersandNeedsNoPermission() {
+        assertEquals("&c&&aRosie", NicknameManager.shown("&c&&aRosie", Set.of("nicky.color.c")::contains));
+        // An escaped ampersand, then a real colour.
+        assertEquals("&&Rosie", NicknameManager.shown("&&&aRosie", Set.of("nicky.color.c")::contains));
+    }
+
+    @Test
     void losesThemWithTheRank() {
         assertEquals("Rosie", NicknameManager.shown("&!rainbowRosie", Set.of()::contains));
         assertEquals("Rosie", NicknameManager.shown("&#ff0000R&losie", Set.of("nicky.color.hex")::contains));

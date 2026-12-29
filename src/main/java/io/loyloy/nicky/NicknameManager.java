@@ -37,7 +37,7 @@ public final class NicknameManager implements NicknameService {
     private final NicknameStore store;
     private final NickySettings settings;
 
-    /** Raw markup by player, for everyone currently online. */
+    /** The markup each online player may show. */
     private final Map<UUID, String> online = new ConcurrentHashMap<>();
 
     NicknameManager(Nicky plugin, NicknameStore store, NickySettings settings) {
@@ -92,7 +92,11 @@ public final class NicknameManager implements NicknameService {
             return Optional.empty();
         }
 
-        String shown = onlinePlayer == null ? raw : shown(raw, onlinePlayer::hasPermission);
+        if (onlinePlayer == null) {
+            return Optional.of(raw); // left while it loaded
+        }
+
+        String shown = shown(raw, onlinePlayer::hasPermission);
         online.put(player.getUniqueId(), shown);
         return Optional.of(shown);
     }
@@ -268,6 +272,7 @@ public final class NicknameManager implements NicknameService {
      */
     static String shown(String raw, Predicate<String> hasPermission) {
         boolean allowed = codesUsed(raw).stream()
+                .filter(code -> code != '&') // not a colour
                 .allMatch(code -> hasPermission.test(permission(code)));
         // Doubled, or an ampersand in the text could start a colour again.
         return allowed ? raw : AmpersandColors.strip(raw).replace("&", "&&");
@@ -287,7 +292,8 @@ public final class NicknameManager implements NicknameService {
     }
 
     /**
-     * Collects the distinct formatting codes used in a nickname.
+     * Collects the distinct formatting codes used in a nickname. An escaped
+     * ampersand counts as one, and what follows it as text.
      *
      * @param nickname the raw markup
      * @return the characters that followed an ampersand
@@ -299,7 +305,7 @@ public final class NicknameManager implements NicknameService {
             if (index == nickname.length() - 1) {
                 break;
             }
-            codes.add(nickname.charAt(index + 1));
+            codes.add(nickname.charAt(++index));
         }
         return codes;
     }
