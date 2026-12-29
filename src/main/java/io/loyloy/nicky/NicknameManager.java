@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 import io.loyloy.nicky.api.NicknameService;
@@ -91,8 +92,9 @@ public final class NicknameManager implements NicknameService {
             return Optional.empty();
         }
 
-        online.put(player.getUniqueId(), raw);
-        return Optional.of(raw);
+        String shown = onlinePlayer == null ? raw : shown(raw, onlinePlayer::hasPermission);
+        online.put(player.getUniqueId(), shown);
+        return Optional.of(shown);
     }
 
     /**
@@ -253,6 +255,35 @@ public final class NicknameManager implements NicknameService {
      */
     public java.util.List<NicknameStore.SearchedPlayer> search(String search) {
         return store.searchNicks(search);
+    }
+
+    /**
+     * What a player may show of their stored nickname. A rank can end, and the
+     * colours it allowed end with it. The nickname stays stored as it was, so
+     * they come back with the rank.
+     *
+     * @param raw           the stored markup
+     * @param hasPermission the player's permissions
+     * @return the same markup, or only its text if it uses a code they may not
+     */
+    static String shown(String raw, Predicate<String> hasPermission) {
+        boolean allowed = codesUsed(raw).stream()
+                .allMatch(code -> hasPermission.test(permission(code)));
+        // Doubled, or an ampersand in the text could start a colour again.
+        return allowed ? raw : AmpersandColors.strip(raw).replace("&", "&&");
+    }
+
+    /**
+     * The permission a formatting code needs.
+     *
+     * @param code the character after an ampersand
+     * @return the permission
+     */
+    public static String permission(char code) {
+        // Hex and rainbow both sit behind one permission.
+        return code == '!' || code == '#'
+                ? "nicky.color.hex"
+                : "nicky.color." + Character.toLowerCase(code);
     }
 
     /**
